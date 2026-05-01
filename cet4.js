@@ -14,6 +14,9 @@
         currentBubble: null,
         animationFrameId: null,
         fadeTimeout: null,
+        fadeStartTime: null,
+        fadeRemainingTime: null,
+        fadePaused: false,
         favorites: [],
         controlPanel: null
     };
@@ -42,7 +45,13 @@
 
             const savedFadeTime = localStorage.getItem(STORAGE_KEYS.AUTO_FADE_TIME);
             if (savedFadeTime) {
-                CONFIG.autoFadeTime = parseInt(savedFadeTime, 10);
+                const parsedTime = parseInt(savedFadeTime, 10);
+                if (!isNaN(parsedTime) && parsedTime >= 1000) {
+                    CONFIG.autoFadeTime = parsedTime;
+                } else {
+                    CONFIG.autoFadeTime = 5000;
+                    saveSetting(STORAGE_KEYS.AUTO_FADE_TIME, CONFIG.autoFadeTime.toString());
+                }
             }
         } catch (e) {
             console.warn('加载设置失败:', e);
@@ -115,6 +124,22 @@
         bindControlPanelEvents();
         updateToggleButton();
         updateFavoritesCount();
+        syncSliderWithConfig();
+    }
+
+    function syncSliderWithConfig() {
+        const panel = state.controlPanel;
+        if (!panel) return;
+        
+        const fadeSlider = panel.querySelector('#word-plugin-fade-slider');
+        const fadeValueDisplay = panel.querySelector('#word-plugin-fade-value');
+        
+        if (fadeSlider && fadeValueDisplay) {
+            const seconds = Math.round(CONFIG.autoFadeTime / 1000);
+            const clampedSeconds = Math.max(1, Math.min(30, seconds));
+            fadeSlider.value = clampedSeconds;
+            fadeValueDisplay.textContent = clampedSeconds;
+        }
     }
 
     function injectStyles() {
@@ -656,12 +681,12 @@
 
         bubble.addEventListener('mouseenter', () => {
             bubble.classList.add('show-def');
-            clearFadeTimeout();
+            pauseFadeTimeout();
         });
 
         bubble.addEventListener('mouseleave', () => {
             bubble.classList.remove('show-def');
-            setupAutoFade();
+            resumeFadeTimeout();
         });
 
         state.currentBubble = bubble;
@@ -679,6 +704,9 @@
             state.currentBubble = null;
         }
         clearFadeTimeout();
+        state.fadeStartTime = null;
+        state.fadeRemainingTime = null;
+        state.fadePaused = false;
     }
 
     function clearFadeTimeout() {
@@ -688,11 +716,47 @@
         }
     }
 
+    function pauseFadeTimeout() {
+        if (state.fadeTimeout && state.fadeStartTime) {
+            const elapsed = Date.now() - state.fadeStartTime;
+            state.fadeRemainingTime = Math.max(0, CONFIG.autoFadeTime - elapsed);
+            clearFadeTimeout();
+            state.fadePaused = true;
+        }
+    }
+
+    function resumeFadeTimeout() {
+        const autoFadeCheckbox = state.controlPanel.querySelector('#word-plugin-auto-fade');
+        if (!autoFadeCheckbox || !autoFadeCheckbox.checked) return;
+
+        if (state.fadePaused && state.fadeRemainingTime !== null && state.fadeRemainingTime > 0) {
+            clearFadeTimeout();
+            state.fadeStartTime = Date.now();
+            state.fadePaused = false;
+
+            state.fadeTimeout = setTimeout(() => {
+                clearCurrentBubble();
+            }, state.fadeRemainingTime);
+        } else if (!state.fadeTimeout) {
+            setupAutoFade();
+        }
+    }
+
     function setupAutoFade() {
         const autoFadeCheckbox = state.controlPanel.querySelector('#word-plugin-auto-fade');
         if (!autoFadeCheckbox || !autoFadeCheckbox.checked) return;
 
+        if (typeof CONFIG.autoFadeTime !== 'number' || 
+            isNaN(CONFIG.autoFadeTime) || 
+            CONFIG.autoFadeTime < 1000) {
+            CONFIG.autoFadeTime = 5000;
+        }
+
         clearFadeTimeout();
+
+        state.fadeStartTime = Date.now();
+        state.fadePaused = false;
+        state.fadeRemainingTime = null;
 
         state.fadeTimeout = setTimeout(() => {
             clearCurrentBubble();
